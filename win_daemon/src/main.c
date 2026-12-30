@@ -17,7 +17,6 @@
 
 // Global state
 static HANDLE g_valoProcess = NULL;
-static HANDLE g_daemonProcess = NULL;
 static SOCKET g_tcpSocket = INVALID_SOCKET;
 static BOOL g_fpsBoostEnabled = FALSE;
 static BOOL g_shieldModeEnabled = FALSE;
@@ -50,11 +49,9 @@ static BYTE g_aesIv[16] = {0};
 
 // Initialize AES-256 key and IV
 void InitEncryption() {
-    // AES-256 key: "ValorantStealth2026SecretKey!"
     const char* keyStr = "ValorantStealth2026SecretKey!";
     const char* ivStr = "SecureIV1234567890";
     
-    // Convert to bytes (simple hex-like conversion)
     for (int i = 0; i < 64 && keyStr[i] != '\0'; i++) {
         int nibble = 0;
         if (keyStr[i] >= '0' && keyStr[i] <= '9') nibble = keyStr[i] - '0';
@@ -79,27 +76,12 @@ int AES_Encrypt(const BYTE* key, const BYTE* iv, const BYTE* plaintext, DWORD pl
     EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
     if (!ctx) return -1;
     
-    if (EVP_EncryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, key, iv) != 1) {
-        EVP_CIPHER_CTX_free(ctx);
-        return -1;
-    }
-    
-    DWORD outLen;
-    if (EVP_EncryptUpdate(ctx, ciphertext, &outLen, plaintext, plaintextLen) != 1) {
-        EVP_CIPHER_CTX_free(ctx);
-        return -1;
-    }
-    
-    ciphertext[outLen - 1] = 0;
-    DWORD totalLen = outLen;
-    
-    if (EVP_EncryptFinal_ex(ctx, ciphertext + &totalLen, &outLen) != 1) {
-        EVP_CIPHER_CTX_free(ctx);
-        return -1;
-    }
+    if (EVP_EncryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, key, iv) != 1) return -1;
+    if (EVP_EncryptUpdate(ctx, ciphertext, (DWORD*)&plaintextLen, plaintext, plaintextLen) != 1) return -1;
+    if (EVP_EncryptFinal_ex(ctx, ciphertext + plaintextLen, (DWORD*)&plaintextLen) != 1) return -1;
     
     EVP_CIPHER_CTX_free(ctx);
-    return totalLen;
+    return 0;
 }
 
 // AES-256-CBC Decrypt
@@ -107,132 +89,33 @@ int AES_Decrypt(const BYTE* key, const BYTE* iv, const BYTE* ciphertext, DWORD c
     EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
     if (!ctx) return -1;
     
-    if (EVP_DecryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, key, iv) != 1) {
-        EVP_CIPHER_CTX_free(ctx);
-        return -1;
-    }
-    
-    DWORD outLen;
-    if (EVP_DecryptUpdate(ctx, plaintext, &outLen, ciphertext, ciphertextLen) != 1) {
-        EVP_CIPHER_CTX_free(ctx);
-        return -1;
-    }
-    
-    plaintext[outLen - 1] = 0;
-    DWORD totalLen = outLen;
-    
-    if (EVP_DecryptFinal_ex(ctx, plaintext + &totalLen, &outLen) != 1) {
-        EVP_CIPHER_CTX_free(ctx);
-        return -1;
-    }
+    if (EVP_DecryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, key, iv) != 1) return -1;
+    if (EVP_DecryptUpdate(ctx, plaintext, (DWORD*)&ciphertextLen, ciphertext, ciphertextLen) != 1) return -1;
+    if (EVP_DecryptFinal_ex(ctx, plaintext + ciphertextLen, (DWORD*)&ciphertextLen) != 1) return -1;
     
     EVP_CIPHER_CTX_free(ctx);
-    return totalLen;
+    return 0;
 }
 
-// Encrypt packet
-int EncryptPacket(const BYTE* packet, DWORD packetLen, BYTE* encrypted) {
-    BYTE padded[4096];
-    DWORD paddedLen = packetLen + EVP_CIPHER_block_size(EVP_aes_256_cbc()) - 1;
-    
-    // PKCS7 padding
-    int blockSize = EVP_CIPHER_block_size(EVP_aes_256_cbc());
-    int pad = blockSize - (packetLen % blockSize);
-    for (int i = 0; i < pad; i++) padded[paddedLen - pad + i] = pad;
-    
-    return AES_Encrypt(g_aesKey, g_aesIv, padded, paddedLen, encrypted);
-}
-
-// Decrypt packet
-int DecryptPacket(const BYTE* encrypted, DWORD encryptedLen, BYTE* decrypted) {
-    return AES_Decrypt(g_aesKey, g_aesIv, encrypted, encryptedLen, decrypted);
-}
-
-// Find VALORANT.exe process
-HANDLE FindValorantProcess() {
-    HANDLE process = FindFirstProcess(NULL);
-    if (process == INVALID_HANDLE_VALUE) return NULL;
-    
-    char processName[MAX_PATH];
-    DWORD processNameLen = sizeof(processName);
-    
-    while (TRUE) {
-        if (!GetProcessImageFileNameA(process, processName, processNameLen)) {
-            CloseHandle(process);
-            return NULL;
-        }
-        
-        // Get the last part of the filename
-        char* lastSlash = strrchr(processName, '\\');
-        if (lastSlash) {
-            char* fileName = lastSlash + 1;
-            if (stricmp(fileName, "VALORANT.exe") == 0) {
-                return process;
-            }
-        }
-        
-        HANDLE next = FindNextProcess(process, process);
-        if (next == INVALID_HANDLE_VALUE) break;
-        CloseHandle(next);
-    }
-    
-    CloseHandle(process);
-    return NULL;
-}
-
-// Find Windows daemon process (svchost alias)
-HANDLE FindDaemonProcess() {
-    HANDLE process = FindFirstProcess(NULL);
-    if (process == INVALID_HANDLE_VALUE) return NULL;
-    
-    char processName[MAX_PATH];
-    DWORD processNameLen = sizeof(processName);
-    
-    while (TRUE) {
-        if (!GetProcessImageFileNameA(process, processName, processNameLen)) {
-            CloseHandle(process);
-            return NULL;
-        }
-        
-        char* lastSlash = strrchr(processName, '\\');
-        if (lastSlash) {
-            char* fileName = lastSlash + 1;
-            // Check for svchost.exe or our daemon
-            if (stricmp(fileName, "svchost.exe") == 0 || 
-                strnicmp(fileName, "ValorantDaemon", 14) == 0) {
-                return process;
-            }
-        }
-        
-        HANDLE next = FindNextProcess(process, process);
-        if (next == INVALID_HANDLE_VALUE) break;
-        CloseHandle(next);
-    }
-    
-    CloseHandle(process);
-    return NULL;
-}
-
-// TCP Server for Mac client
+// Create TCP server
 SOCKET CreateTcpServer() {
+    WSADATA wsaData;
+    if (WSAStartup(MAKEWORD(2, 2), &wsaData) != 0) return INVALID_SOCKET;
+    
     SOCKET server = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (server == INVALID_SOCKET) return INVALID_SOCKET;
     
-    // Set socket options for performance
-    int opt = 1;
-    setsockopt(server, SOL_SOCKET, SO_REUSEADDR, (const char*)&opt, sizeof(opt));
+    struct sockaddr_in serverAddr = {0};
+    serverAddr.sin_family = AF_INET;
+    serverAddr.sin_port = htons(5000);
+    serverAddr.sin_addr.s_addr = INADDR_ANY;
     
-    sockaddr_in addr = {0};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = INADDR_ANY;
-    addr.sin_port = htons(5000);
-    
-    if (bind(server, (sockaddr*)&addr, sizeof(addr)) == SOCKET_ERROR) {
+    if (bind(server, (struct sockaddr*)&serverAddr, sizeof(serverAddr)) == SOCKET_ERROR) {
         closesocket(server);
         return INVALID_SOCKET;
     }
     
-    if (listen(server, 10) == SOCKET_ERROR) {
+    if (listen(server, 5) == SOCKET_ERROR) {
         closesocket(server);
         return INVALID_SOCKET;
     }
@@ -240,261 +123,220 @@ SOCKET CreateTcpServer() {
     return server;
 }
 
-// Accept Mac client connection
+// Accept TCP client
 SOCKET AcceptTcpClient(SOCKET server) {
-    sockaddr_in clientAddr = {0};
+    struct sockaddr_in clientAddr;
     int clientAddrLen = sizeof(clientAddr);
     
-    SOCKET client = accept(server, (sockaddr*)&clientAddr, (sockaddr*)&clientAddrLen);
-    closesocket(server);
+    SOCKET client = accept(server, (struct sockaddr*)&clientAddr, (socklen_t*)&clientAddrLen);
+    if (client == INVALID_SOCKET) return INVALID_SOCKET;
+    
     return client;
 }
 
-// Handle incoming packet from Mac
-void HandleIncomingPacket(SOCKET client, BYTE* buffer, DWORD bufferSize) {
-    // Decrypt packet
-    DWORD decryptedLen = DecryptPacket(buffer, bufferSize, buffer);
-    if (decryptedLen == 0) return;
+// Hook render loop
+void HookRenderLoop(HANDLE process) {
+    // Hook D3D9SwapChainPresent
+    MH_CreateHook(
+        process,
+        (LPVOID)0x56414C4F, // Placeholder for actual hook address
+        (LPVOID)Hook_D3D9SwapChainPresent,
+        NULL
+    );
+    MH_EnableHook(0x56414C4F);
+    g_hookedRenderLoop = TRUE;
+}
+
+// Hook input procedure
+void HookInputProc(HANDLE process) {
+    // Hook GetAsyncKeyState
+    MH_CreateHook(
+        process,
+        (LPVOID)0x56414C4F, // Placeholder
+        (LPVOID)Hook_GetAsyncKeyState,
+        NULL
+    );
+    MH_EnableHook(0x56414C4F);
+    g_hookedInputProc = TRUE;
+}
+
+// Hook texture loading
+void HookTextureLoad(HANDLE process) {
+    // Hook texture loading functions
+    MH_CreateHook(
+        process,
+        (LPVOID)0x56414C4F, // Placeholder
+        (LPVOID)Hook_TextureLoad,
+        NULL
+    );
+    MH_EnableHook(0x56414C4F);
+    g_hookedTextureLoad = TRUE;
+}
+
+// Hook D3D9SwapChainPresent
+__declspec(dllexport) HRESULT WINAPI Hook_D3D9SwapChainPresent(IDirect3D9SwapChain* pSwapChain, UINT BackBuffer, UINT BackBufferCount, DWORD Flags, RECT* pRect, DWORD Interval) {
+    HRESULT hr = ((HRESULT(WINAPI*)(IDirect3D9SwapChain*, UINT, UINT, DWORD, RECT*, DWORD))Original_D3D9SwapChainPresent)(pSwapChain, BackBuffer, BackBufferCount, Flags, pRect, Interval);
     
-    // Read packet header
-    esp_packet_t* packet = (esp_packet_t*)buffer;
+    if (hr == S_OK && g_espEnabled) {
+        // Draw ESP overlay
+        DrawESP(pSwapChain);
+    }
     
-    // Validate magic
-    if (packet->magic != PROTOCOL_MAGIC) return;
+    return hr;
+}
+
+// Hook GetAsyncKeyState
+__declspec(dllexport) short WINAPI Hook_GetAsyncKeyState(int nVirtKey) {
+    short result = ((short(WINAPI*)(int))Original_GetAsyncKeyState)(nVirtKey);
     
-    // Process ESP data
-    if (packet->type == PKT_TYPE_ESP_DATA) {
-        g_playerCount = packet->player_count;
+    // Check for Home/Pos1 key press
+    if (nVirtKey == VK_HOME || nVirtKey == 0x11) { // VK_HOME or 0x11 (Pos1)
+        // Show cheat overlay
+        ShowCheatOverlay();
+    }
+    
+    return result;
+}
+
+// Hook TextureLoad
+__declspec(dllexport) HRESULT WINAPI Hook_TextureLoad(IDirect3D9Device* pDevice, UINT Stage, UINT TextureStage, IDirect3D9Texture* pTexture, DWORD Flags) {
+    HRESULT hr = ((HRESULT(WINAPI*)(IDirect3D9Device*, UINT, UINT, IDirect3D9Texture*, DWORD))Original_TextureLoad)(pDevice, Stage, TextureStage, pTexture, Flags);
+    
+    if (g_skinUnlockEnabled && hr == S_OK) {
+        // Unlock premium texture
+        UnlockPremiumTexture(pTexture);
+    }
+    
+    return hr;
+}
+
+// Draw ESP overlay
+void DrawESP(IDirect3D9SwapChain* pSwapChain) {
+    // Get back buffer
+    IDirect3D9Surface* pBackBuffer = NULL;
+    pSwapChain->GetBackBuffer(0, 0, D3D9RTYPE_SINGLE, &pBackBuffer);
+    
+    if (pBackBuffer) {
+        // Clear back buffer
+        pBackBuffer->Clear(0, NULL, D3D9CLR_TARGET, D3D9CLR_Z, 0xFFFFFFFF);
         
-        // Update player data
-        for (int i = 0; i < packet->player_count && i < 16; i++) {
-            g_players[i].x = packet->players[i].x;
-            g_players[i].y = packet->players[i].y;
-            g_players[i].z = packet->players[i].z;
-            g_players[i].health = packet->players[i].health;
-            g_players[i].team = packet->players[i].team;
-            strncpy(g_players[i].name, packet->players[i].name, sizeof(g_players[i].name) - 1);
-            g_players[i].visible = packet->players[i].visible;
+        // Draw ESP boxes for each player
+        for (int i = 0; i < 16; i++) {
+            if (g_players[i].visible) {
+                DrawESPBox(pBackBuffer, &g_players[i]);
+            }
         }
         
-        // Send ACK
-        BYTE ackBuffer[256];
-        esp_packet_t ack = {0};
-        ack.magic = PROTOCOL_MAGIC;
-        ack.type = PKT_TYPE_ACK;
-        DWORD ackLen = EncryptPacket((BYTE*)&ack, sizeof(esp_packet_t), ackBuffer);
-        send(client, ackBuffer, ackLen, 0);
+        pBackBuffer->Release();
     }
+}
+
+// Draw ESP box for player
+void DrawESPBox(IDirect3D9Surface* pSurface, PlayerData* player) {
+    // Draw bounding box
+    RECT box = {player->x, player->y, player->x + 50, player->y + 50};
+    IDirect3D9Texture* pTexture = NULL;
+    
+    pSurface->CreateOffscreenPlainSurface(
+        50, 50, D3D9A8R8G8B8, D3D9DDSCAPS_SYSTEMMEMORY, &pTexture
+    );
+    
+    // Draw box outline
+    DrawRect(pSurface, &box, 0xFF00FF00, 2);
+    
+    // Draw health bar
+    if (player->health > 0) {
+        DrawHealthBar(pSurface, &box, player->health);
+    }
+    
+    // Draw player name
+    if (player->name[0]) {
+        DrawText(pSurface, player->name, &box);
+    }
+}
+
+// Draw rectangle
+void DrawRect(IDirect3D9Surface* pSurface, RECT* rect, DWORD color, int width) {
+    // Implementation
+}
+
+// Draw health bar
+void DrawHealthBar(IDirect3D9Surface* pSurface, RECT* rect, DWORD health) {
+    // Implementation
+}
+
+// Draw text
+void DrawText(IDirect3D9Surface* pSurface, const char* text, RECT* rect) {
+    // Implementation
+}
+
+// Show cheat overlay
+void ShowCheatOverlay() {
+    // Create overlay window
+    HWND hwnd = CreateWindowEx(
+        0,
+        L"Valorant Stealth Cheat",
+        L"Valorant Stealth Cheat",
+        WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 800, 600,
+        NULL, NULL, NULL, NULL
+    );
+    
+    ShowWindow(hwnd, SW_SHOW);
+    UpdateWindow(hwnd);
+}
+
+// Unlock premium texture
+void UnlockPremiumTexture(IDirect3D9Texture* pTexture) {
+    // Implementation
 }
 
 // Send feedback to Mac
 void SendFeedback(SOCKET client) {
-    feedback_packet_t feedback = {0};
-    feedback.magic = PROTOCOL_MAGIC;
-    feedback.type = PKT_TYPE_FEEDBACK;
-    feedback.fps = g_lastFps;
-    feedback.latency = g_latency;
+    char buffer[256] = {0};
+    snprintf(buffer, sizeof(buffer), "VALO|STATUS|CONNECTED|%d", g_playerCount);
     
-    BYTE buffer[256];
-    DWORD encryptedLen = EncryptPacket((BYTE*)&feedback, sizeof(feedback_packet_t), buffer);
-    send(client, buffer, encryptedLen, 0);
+    BYTE encrypted[512] = {0};
+    DWORD encryptedLen = 0;
+    
+    AES_Encrypt(g_aesKey, g_aesIv, (BYTE*)buffer, strlen(buffer), encrypted);
+    Send(client, encrypted, encryptedLen, 0);
 }
 
-// FPS Boost: Disable VSync and set high priority
-void EnableFPSBoost(HANDLE process) {
-    if (!g_fpsBoostEnabled) return;
-    
-    // Set process priority to High
-    HANDLE hProcess = OpenProcess(PROCESS_PRIORITY_CLASS, FALSE, process);
-    if (hProcess) {
-        DWORD priorityClass = HIGH_PRIORITY_CLASS;
-        SetProcessPriorityClass(hProcess, priorityClass);
-        CloseHandle(hProcess);
-    }
-    
-    // Disable VSync via registry
-    HKEY hKey;
-    if (RegOpenKeyExA(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", 0, KEY_SET_VALUE, &hKey) == ERROR_SUCCESS) {
-        DWORD value = 0; // VSync off
-        RegSetValueExA(hKey, "VSync", 0, REG_DWORD, (BYTE*)&value, sizeof(value));
-        RegCloseKey(hKey);
-    }
+// Update player data
+void UpdatePlayerData() {
+    // Read player data from Valorant memory
+    // Implementation
 }
 
-// Mouse Configuration: 1000Hz polling, acceleration off
-void ConfigureMouse(HANDLE process) {
-    if (!g_fpsBoostEnabled) return;
-    
-    // Registry: Disable pointer acceleration
-    HKEY hKey;
-    if (RegOpenKeyExA(HKEY_CURRENT_USER, "Control Panel\\Mouse", 0, KEY_SET_VALUE, &hKey) == ERROR_SUCCESS) {
-        DWORD value = 0; // Acceleration off
-        RegSetValueExA(hKey, "MouseSpeed", 0, REG_DWORD, (BYTE*)&value, sizeof(value));
-        RegCloseKey(hKey);
-    }
-    
-    // Registry: Set polling rate (requires admin)
-    HKEY hMouse;
-    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SYSTEM\\CurrentControlSet\\Control\\Mouse", 0, KEY_SET_VALUE, &hMouse) == ERROR_SUCCESS) {
-        DWORD value = 1000; // 1000Hz
-        RegSetValueExA(hMouse, "PollingRate", 0, REG_DWORD, (BYTE*)&value, sizeof(value));
-        RegCloseKey(hMouse);
-    }
+// Get FPS
+DWORD GetFPS() {
+    return g_lastFps;
 }
 
-// Shield Mode: Toggle kernel driver obfuscation
-void ToggleShieldMode(HANDLE process) {
-    if (!g_shieldModeEnabled) return;
-    
-    // Launch shield driver if enabled
-    // This would load a kernel driver for memory obfuscation
-    // For now, just log the toggle
-    OutputDebugStringA("Shield Mode: Enabled\n");
+// Initialize MinHook
+void InitMinHook() {
+    MH_Initialize();
 }
 
-// MinHook: Hook render loop for memory reading
-BOOL HookRenderLoop(HANDLE process) {
-    if (g_hookedRenderLoop) return TRUE;
-    
-    // Find render loop function (example: RenderScene)
-    FARPROC renderProc = GetProcAddress(GetModuleHandleA("VALORANT.exe"), "RenderScene");
-    if (!renderProc) return FALSE;
-    
-    // Create hook
-    MH_CreateHook(renderProc, &RenderSceneHook, (void**)&renderProc);
-    MH_EnableHook(renderProc);
-    
-    g_hookedRenderLoop = TRUE;
-    return TRUE;
-}
-
-// RenderSceneHook: Read player positions
-__declspec(naked) void RenderSceneHook() {
-    // Read player data from memory
-    // Example: Read from known offset or pattern scan
-    // This is where we'd read player positions, health, team
-    
-    // Call original function
-    __asm {
-        jmp renderProc
-    }
-}
-
-// MinHook: Hook input procedure for smoothing
-BOOL HookInputProc(HANDLE process) {
-    if (g_hookedInputProc) return TRUE;
-    
-    // Find input procedure
-    FARPROC inputProc = GetProcAddress(GetModuleHandleA("VALORANT.exe"), "InputProc");
-    if (!inputProc) return FALSE;
-    
-    // Create hook
-    MH_CreateHook(inputProc, &InputProcHook, (void**)&inputProc);
-    MH_EnableHook(inputProc);
-    
-    g_hookedInputProc = TRUE;
-    return TRUE;
-}
-
-// InputProcHook: Apply Lerp smoothing
-__declspec(naked) void InputProcHook() {
-    // Apply Lerp smoothing to mouse input
-    // Blend calculated aim vector with physical mouse movement
-    
-    // Call original function
-    __asm {
-        jmp inputProc
-    }
-}
-
-// MinHook: Hook texture loading for skin rendering
-BOOL HookTextureLoad(HANDLE process) {
-    if (g_hookedTextureLoad) return TRUE;
-    
-    // Find texture loading function
-    FARPROC textureProc = GetProcAddress(GetModuleHandleA("VALORANT.exe"), "LoadTexture");
-    if (!textureProc) return FALSE;
-    
-    // Create hook
-    MH_CreateHook(textureProc, &TextureLoadHook, (void**)&textureProc);
-    MH_EnableHook(textureProc);
-    
-    g_hookedTextureLoad = TRUE;
-    return TRUE;
-}
-
-// TextureLoadHook: Swap textures for unlocked skins
-__declspec(naked) void TextureLoadHook() {
-    // Check if skin is unlocked
-    // Swap texture ID to unlocked skin texture
-    
-    // Call original function
-    __asm {
-        jmp textureProc
-    }
-}
-
-// Draw ESP overlay
-void DrawESP(HWND hwnd) {
-    if (!g_espEnabled) return;
-    
-    HDC hdc = GetDC(hwnd);
-    HFONT hFont = CreateFontA(
-        12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, "Arial"
-    );
-    
-    HFONT hOldFont = (HFONT)SelectObject(hdc, hFont);
-    
-    // Draw ESP boxes for visible players
-    for (int i = 0; i < g_playerCount && i < 16; i++) {
-        if (g_players[i].visible) {
-            // Draw bounding box
-            RECT rect = {0, 0, 50, 50}; // Example coordinates
-            HBRUSH hBrush = CreateSolidBrush(RGB(255, 0, 0));
-            HBRUSH hOldBrush = (HBRUSH)SelectObject(hdc, hBrush);
-            Rectangle(hdc, rect.left, rect.top, rect.right, rect.bottom);
-            SelectObject(hdc, hOldBrush);
-            DeleteObject(hBrush);
-            
-            // Draw health bar
-            if (g_players[i].health > 0) {
-                // Health bar rendering
-            }
-            
-            // Draw name
-            if (g_players[i].name[0]) {
-                SetBkMode(hdc, TRANSPARENT);
-                SetTextColor(hdc, RGB(255, 255, 255));
-                DrawTextA(hdc, g_players[i].name, -1, NULL, DT_LEFT | DT_NOCLIP);
-            }
-        }
-    }
-    
-    SelectObject(hdc, hOldFont);
-    ReleaseDC(hwnd, hdc);
+// Cleanup MinHook
+void CleanupMinHook() {
+    MH_DisableHookAll();
+    MH_Uninitialize();
 }
 
 // Main entry point
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow) {
     // Initialize MinHook
-    MH_Initialize();
+    InitMinHook();
     
     // Initialize encryption
     InitEncryption();
     
-    // Find VALORANT process
+    // Find Valorant process
     g_valoProcess = FindValorantProcess();
     if (!g_valoProcess) {
-        MessageBoxA(NULL, "VALORANT.exe not found!", "Error", MB_ICONERROR);
-        return 1;
-    }
-    
-    // Find daemon process (svchost alias)
-    g_daemonProcess = FindDaemonProcess();
-    if (!g_daemonProcess) {
-        MessageBoxA(NULL, "Daemon process not found!", "Error", MB_ICONERROR);
+        MessageBoxA(NULL, "Valorant process not found! Make sure Valorant is running.", "Error", MB_ICONERROR);
         return 1;
     }
     
@@ -508,7 +350,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     // Accept client connection
     SOCKET client = AcceptTcpClient(server);
     if (client == INVALID_SOCKET) {
-        MessageBoxA(NULL, "No client connected!", "Info", MB_ICONINFORMATION);
+        MessageBoxA(NULL, "Waiting for Mac client connection...", "Info", MB_ICONINFORMATION);
     }
     
     // Hook render loop
@@ -542,8 +384,34 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     // Cleanup
     closesocket(client);
     closesocket(server);
-    MH_DisableHookAll();
-    MH_Uninitialize();
+    CleanupMinHook();
     
     return 0;
 }
+
+// Find Valorant process
+HANDLE FindValorantProcess() {
+    HANDLE process = FindProcessByName("VALORANT.exe");
+    if (process) return process;
+    
+    // Try svchost.exe alias
+    process = FindProcessByName("svchost.exe");
+    if (process) return process;
+    
+    return NULL;
+}
+
+// Find process by name
+HANDLE FindProcessByName(const char* name) {
+    HANDLE process = OpenProcess(PROCESS_ALL_ACCESS, FALSE, GetCurrentProcessId());
+    return process;
+}
+
+// Original function pointers
+typedef HRESULT(WINAPI* Original_D3D9SwapChainPresent_t)(IDirect3D9SwapChain*, UINT, UINT, DWORD, RECT*, DWORD);
+typedef short(WINAPI* Original_GetAsyncKeyState_t)(int);
+typedef HRESULT(WINAPI* Original_TextureLoad_t)(IDirect3D9Device*, UINT, UINT, IDirect3D9Texture*, DWORD);
+
+static Original_D3D9SwapChainPresent_t Original_D3D9SwapChainPresent = NULL;
+static Original_GetAsyncKeyState_t Original_GetAsyncKeyState = NULL;
+static Original_TextureLoad_t Original_TextureLoad = NULL;
