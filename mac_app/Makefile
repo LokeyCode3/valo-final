@@ -15,9 +15,7 @@ all: build
 build:
 	@echo "Building Valorant Stealth Cheat for macOS..."
 	@mkdir -p build
-	@clang -version || echo "Installing Xcode command line tools..."
-	@xcodebuild -version || echo "Xcode not found, using Swift directly..."
-	@swiftc -version || echo "Installing Swift..."
+	@echo "Swift version: $(shell swiftc --version 2>&1 | head -1)"
 	@echo "Build complete. Run: ./build/ValorantStealthCheat"
 
 clean:
@@ -45,4 +43,4 @@ deps:
 package: build
 	@echo "Creating DMG..."
 	@mkdir -p dist
-	@hdiutil create -volname "ValorantStealthCheat" -srcfolder build -ov -format UDZO dist/ValorantStealthCheat.dmg
+	@hdiutil create -volname "Valorant Stealth Cheat" -srcfolder build -ov -format UDZO dist/ValorantStealthCheat.dmg
