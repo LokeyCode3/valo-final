@@ -8,14 +8,18 @@ build:
 	@echo "Building Valorant Stealth Cheat..."
 	@echo "=========================================="
 	@echo ""
-	@echo "Platform: $(PLATFORM)"
-	@echo "Architecture: $(ARCH)"
+	@echo "Platform: $(shell uname -s)"
+	@echo "Architecture: $(shell uname -m)"
 	@echo ""
 	@echo "Building Mac App..."
 	@cd mac_app && make build
 	@echo ""
 	@echo "Building Windows Daemon..."
-	@cd win_daemon && make build
+	@if [ "$(shell uname -s)" = "Darwin" ]; then \
+		echo "Skipping Windows daemon build on macOS (requires Windows/MSVC)"; \
+	else \
+		cd win_daemon && make build; \
+	fi
 	@echo ""
 	@echo "=========================================="
 	@echo "Build complete!"
