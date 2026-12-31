@@ -2,74 +2,48 @@
 
 ## 📋 REQUIRED SOFTWARE
 
-### 1. Visual Studio Build Tools (C Compiler)
-**Why**: You need `cl.exe` (Microsoft C Compiler) to compile the daemon
-
+### 1. Visual Studio Build Tools (REQUIRED)
 **Download**: https://visualstudio.microsoft.com/visual-cpp-build-tools/
 
-**Install Steps**:
-1. Download "Build Tools for Visual Studio 2022"
-2. Run installer
+**Install**:
+1. Download installer
+2. Run it
 3. Select "Desktop development with C++"
-4. Install (takes ~10 minutes)
+4. Click Install
 
-**Alternative**: Install full Visual Studio 2022 Community (free)
-- Download: https://visualstudio.microsoft.com/vs/community/
-- Select "Desktop development with C++" workload
+**Why**: You need the C compiler (`cl.exe`) to build the daemon
 
 ---
 
-### 2. MinHook Library (For Hooking)
-**Why**: The daemon uses MinHook to hook into Valorant's render loop and input
-
+### 2. MinHook (REQUIRED)
 **Download**: https://github.com/TsudaKageyu/MinHook/releases
 
-**Install Steps**:
-1. Download latest release (e.g., `MinHook.zip`)
+**Install**:
+1. Download `MinHook.zip`
 2. Extract `MinHook.lib` and `MinHook.dll`
-3. Copy to project root: `win_daemon/MinHook.lib` and `win_daemon/MinHook.dll`
+3. Copy to `win_daemon/` folder
 
-**Or use vcpkg**:
-```cmd
-vcpkg install minhook
-```
+**Why**: Needed for hooking into Valorant
 
 ---
 
-### 3. OpenSSL (For AES-256 Encryption)
-**Why**: The daemon uses AES-256-CBC encryption for network traffic
-
+### 3. OpenSSL (OPTIONAL)
 **Download**: https://slproweb.com/products/Win32OpenSSL.html
 
-**Install Steps**:
-1. Download "Win32 OpenSSL v1.1.1" (light or full)
-2. Install to `C:\Program Files\OpenSSL-Win64`
-3. Add to PATH: `C:\Program Files\OpenSSL-Win64\bin`
+**Install**:
+1. Download "Win32 OpenSSL v1.1.1"
+2. Install to default location
+3. Add to PATH
 
-**Or use vcpkg**:
-```cmd
-vcpkg install openssl
-```
-
----
-
-### 4. CMake (Optional, for building)
-**Why**: Some build scripts may use CMake
-
-**Download**: https://cmake.org/download/
-
-**Install Steps**:
-1. Download installer
-2. Run installer
-3. Check "Add CMake to system PATH"
+**Why**: For AES-256 encryption (can use Windows CryptoAPI instead)
 
 ---
 
 ## 🚀 QUICK INSTALL (One Command)
 
-If you have Chocolatey installed:
+If you have Chocolatey:
 ```cmd
-choco install visualcpp-build-tools minhook openssl cmake
+choco install visualcpp-build-tools minhook openssl
 ```
 
 If you don't have Chocolatey:
@@ -77,30 +51,28 @@ If you don't have Chocolatey:
 # Install Chocolatey first
 Set-ExecutionPolicy Bypass -Scope Process -Force; [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072; iex ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))
 
-# Then install requirements
-choco install visualcpp-build-tools minhook openssl cmake
+# Then install
+choco install visualcpp-build-tools minhook openssl
 ```
 
 ---
 
 ## 📦 WHAT'S ALREADY IN THE PROJECT
 
-The project already includes:
-- ✅ `win_daemon/src/main.c` - Daemon source code
+- ✅ `win_daemon/src/main.c` - Daemon source
 - ✅ `win_daemon/Makefile` - Build script
 - ✅ `win_daemon/build_app.bat` - Build script
 - ✅ `shared/protocol.h` - Protocol definitions
-- ✅ `shared/encryption.c` - Encryption implementation
+- ✅ `shared/encryption.c` - Encryption
 
-**You only need to install the external dependencies listed above.**
+**You only need to install the external dependencies above.**
 
 ---
 
-## 🔧 BUILD STEPS (After Installing Requirements)
+## 🔧 BUILD STEPS (After Installing)
 
 ### Step 1: Open Developer Command Prompt
 - Start Menu → "x64 Native Tools Command Prompt for VS 2022"
-- Or: "Developer Command Prompt for VS 2022"
 
 ### Step 2: Navigate to Project
 ```cmd
@@ -110,11 +82,6 @@ cd C:\path\to\valo-final\win_daemon
 ### Step 3: Build
 ```cmd
 build_app.bat
-```
-
-Or manually:
-```cmd
-cl /O2 /W3 /DWIN32 /D_WIN32_WINNT=0x600 /DWINVER=0x600 /EHsc /I"../shared" /Fo"build/" src/main.c shared/encryption.c -lws2_32 -lbcrypt -luser32 -lgdi32 -lMinHook
 ```
 
 ### Step 4: Run
@@ -156,20 +123,7 @@ If you want the absolute minimum:
    - Download and extract
    - Copy to project
 
-3. **OpenSSL** (optional, ~50MB)
-   - Only needed if you want full AES-256 encryption
-   - Can use built-in Windows CryptoAPI instead
-
-**Total download**: ~2.5GB
-
----
-
-## 📝 NOTES
-
-- **Visual Studio Build Tools** is the most important - you can't compile without it
-- **MinHook** is required for hooking into Valorant
-- **OpenSSL** is optional - the code can be modified to use Windows CryptoAPI instead
-- **CMake** is optional - the Makefile should work without it
+**Total download**: ~2GB
 
 ---
 
@@ -190,7 +144,6 @@ If you don't want to install anything:
 - **Visual Studio Build Tools**: https://visualstudio.microsoft.com/visual-cpp-build-tools/
 - **MinHook**: https://github.com/TsudaKageyu/MinHook/releases
 - **OpenSSL**: https://slproweb.com/products/Win32OpenSSL.html
-- **CMake**: https://cmake.org/download/
 - **Chocolatey**: https://chocolatey.org/install
 
 ---
